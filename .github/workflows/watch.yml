@@ -1,0 +1,36 @@
+name: 盤中大盤轉弱提醒
+
+on:
+  schedule:
+    - cron: "31 0 * * 1-5"   # 08:31 台北
+    - cron: "43 0 * * 1-5"   # 08:43 備用（同時只跑一個）
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "只送測試通知"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet shioaji
+      - name: 盯盤
+        env:
+          SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
+          SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
+        run: python watch.py ${{ inputs.test && '--test' || '' }}
