@@ -56,7 +56,7 @@ def main():
             L = call('/api/tv/homelist'); break
         except Exception as e:  # noqa: BLE001
             log('拿名單失敗 %s' % e); time.sleep(20)
-    if TEST:
+    if TEST and '--check' not in sys.argv:
         push('✅ 雲端盯盤（公開專案）測試通知\n名單日期：%s\n之後每個交易日 08:31 自動開始。' % ((L or {}).get('date') or '拿不到'))
         return 0
     if not L or not L.get('top38'):
@@ -77,6 +77,8 @@ def main():
         except Exception:  # noqa: BLE001
             pass
     log('合約 %d 檔' % len(cons))
+    if '--check' in sys.argv:
+        sn = api.snapshots(cons[:3]); log('永豐登入成功，快照 %d 筆' % len(sn)); api.logout(); return 0
     push(f'✅ {now():%H:%M} 雲端開始盯盤{note}\n跌到 −0.7% 先預警、−1% 確認，會馬上通知你。')
 
     warned = trig = sent_state = checked_day = False

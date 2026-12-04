@@ -10,6 +10,10 @@ on:
         description: "只送測試通知"
         type: boolean
         default: false
+      check:
+        description: "只檢查永豐登入（不推播）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,4 +37,4 @@ jobs:
         env:
           SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
           SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
-        run: python watch.py ${{ inputs.test && '--test' || '' }}
+        run: python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }}
