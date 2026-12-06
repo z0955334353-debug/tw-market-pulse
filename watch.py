@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TZ = dt.timezone(dt.timedelta(hours=8))
 SITE = 'https://easoncurrents.com'
 END_HM = 1120
+CAP = 1_700_000   # 12/6 老闆：單日最多虧 5 萬 → 總部位上限 ≈ 5 萬 ÷ 3% ≈ 170 萬
 TEST = '--test' in sys.argv
 def log(m): print(m, flush=True)
 _tok = {'v': None, 't': 0}
@@ -122,6 +123,8 @@ def main():
                 M += [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}，停損 {x['c']*1.03:.2f}）" for x in ready[:8]]
             else:
                 M.append('熱門股目前沒有剛好跌 2～4%、在生命線下的，盯 TradingView「轉弱共振」標籤')
+            n_pick = max(1, min(len(ready), 8))
+            M.append(f'部位上限：總共 {CAP//10000} 萬（{n_pick} 檔 → 每檔約 {CAP//n_pick//10000} 萬），全部停損約虧 {CAP*3//100//10000} 萬')
             M.append('停損上方 3%、13:25 回補；跌超過 4% 的不追。（回測規則，非投資建議）')
             push('\n'.join(M))
         if not sent_state and not trig and h >= 915:
