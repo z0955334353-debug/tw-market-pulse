@@ -67,6 +67,8 @@ def main():
     note = '' if L['date'] == today else f'（名單是 {L["date"]} 的，昨晚沒更新）'
     top38, top150, names, star = L['top38'], L['top150'], L['names'], set(L.get('star', []))
 
+    if hm() >= END_HM or hm() < 800:   # 12/8：GitHub 自己的排程常晚好幾小時才跑（例如 16:50），盤後啟動就安靜結束
+        log('不在盯盤時段，結束'); return 0
     import shioaji as sj
     api = sj.Shioaji(simulation=False)
     api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
