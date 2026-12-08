@@ -67,7 +67,7 @@ def main():
     note = '' if L['date'] == today else f'（名單是 {L["date"]} 的，昨晚沒更新）'
     top38, top150, names, star = L['top38'], L['top150'], L['names'], set(L.get('star', []))
 
-    if hm() >= END_HM or hm() < 800:   # 12/8：GitHub 自己的排程常晚好幾小時才跑（例如 16:50），盤後啟動就安靜結束
+    if '--now' not in sys.argv and (hm() >= END_HM or hm() < 800):   # 12/8：GitHub 自己的排程常晚好幾小時才跑（例如 16:50），盤後啟動就安靜結束
         log('不在盯盤時段，結束'); return 0
     import shioaji as sj
     api = sj.Shioaji(simulation=False)
@@ -82,6 +82,25 @@ def main():
     log('合約 %d 檔' % len(cons))
     if '--check' in sys.argv:
         sn = api.snapshots(cons[:3]); log('永豐登入成功，快照 %d 筆' % len(sn)); api.logout(); return 0
+    if '--now' in sys.argv:   # 12/8：老闆隨時問「現在有沒有可以空的」→ 算一次、推到手機
+        t = now(); S = {}
+        for s in api.snapshots(cons):
+            if s.open and s.close:
+                S[s.code] = dict(o=s.open, c=s.close, vwap=s.average_price or None, ref=s.close - (s.change_price or 0))
+        r38 = [S[c]['c'] / S[c]['o'] - 1 for c in top38 if c in S]
+        br = sum(r38) / len(r38) if r38 else 0
+        ready = scan(S, top150, star, names, -0.04, -0.02)
+        log('即時：前38大平均 %+.2f%%，符合 %d 檔' % (br * 100, len(ready)))
+        st = '✅ 已到 −1%（大盤轉弱成立）' if br <= -0.01 else ('🟡 在 −0.7%～−1% 之間（預警，還沒確認）' if br <= -0.007 else '⚪ 還沒到 −1%，照規則今天先不做')
+        M = [f'📋 {t:%H:%M} 即時查詢：前 38 大平均 {br*100:+.2f}%', st]
+        if ready:
+            M.append(f'熱門股跌 2～4%、在生命線下 {len(ready)} 檔（⭐昨晚名單優先）：')
+            M += [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}）" for x in ready[:8]]
+        else:
+            M.append('熱門股目前沒有跌 2～4%、在生命線下的')
+        if t.hour * 100 + t.minute >= 1100: M.append('⚠️ 11 點後才轉弱的回測幾乎打平')
+        M.append('（回測規則，非投資建議）'); push('\n'.join(M))
+        api.logout(); return 0
     push(f'✅ {now():%H:%M} 雲端開始盯盤{note}\n跌到 −0.7% 先預警、−1% 確認，會馬上通知你。')
 
     warned = trig = sent_state = checked_day = False
