@@ -9,8 +9,9 @@ c = None
 try:
     allc = list(api.Contracts.Indexs.OTC)
     print('OTC 指數合約', len(allc), [(x.code, x.name) for x in allc[:8]])
+    print([(x.code, x.name) for x in allc if '指數' in x.name and len(x.name) <= 6])
     for x in allc:
-        if x.code in ('101', '001', 'OTC', 'IX0043') or '櫃買' in x.name or x.name in ('OTC', '櫃檯指數'):
+        if x.name in ('櫃買指數', '櫃檯指數', '櫃買綜合指數', 'OTC指數') or x.code in ('101', 'OTC', 'IX0043', '001'):
             c = x; break
     c = c or allc[0]
 except Exception as e:
