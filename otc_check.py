@@ -5,7 +5,17 @@ TF = int(sys.argv[1]) if len(sys.argv) > 1 else 3
 api = sj.Shioaji(simulation=False)
 api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
 today = dt.date.today()
-c = api.Contracts.Indexs.OTC['101']
+c = None
+try:
+    allc = list(api.Contracts.Indexs.OTC)
+    print('OTC 指數合約', len(allc), [(x.code, x.name) for x in allc[:8]])
+    for x in allc:
+        if x.code in ('101', '001', 'OTC', 'IX0043') or '櫃買' in x.name or x.name in ('OTC', '櫃檯指數'):
+            c = x; break
+    c = c or allc[0]
+except Exception as e:
+    print('列合約失敗', repr(e)[:200]); raise
+print('用', c.code, c.name)
 kb = api.kbars(c, start=(today - dt.timedelta(days=7)).isoformat(), end=today.isoformat())
 ts = [dt.datetime.utcfromtimestamp(t / 1e9) for t in kb.ts]
 print('第一根', ts[0], '最後一根', ts[-1], '筆數', len(ts))
