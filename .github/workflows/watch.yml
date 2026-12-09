@@ -18,13 +18,17 @@ on:
         description: "即時查一次（推到手機）"
         type: boolean
         default: false
+      otc:
+        description: "檢查櫃買轉強／轉弱（只印指數）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: ${{ inputs.now && 'now' || 'watch' }}
+  group: ${{ (inputs.now || inputs.otc) && 'now' || 'watch' }}
   cancel-in-progress: false
 
 jobs:
@@ -41,4 +45,6 @@ jobs:
         env:
           SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
           SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
-        run: python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }} ${{ inputs.now && '--now' || '' }}
+        run: |
+          if [ "${{ inputs.otc }}" = "true" ]; then python otc_check.py 3; exit 0; fi
+          python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }} ${{ inputs.now && '--now' || '' }}
