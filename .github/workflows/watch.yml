@@ -46,5 +46,5 @@ jobs:
           SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
           SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
         run: |
-          if [ "${{ inputs.otc }}" = "true" ]; then python otc_check.py 3; exit 0; fi
+          if [ "${{ inputs.otc }}" = "true" ]; then python otc_check.py 3; python txf_ha.py; exit 0; fi
           python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }} ${{ inputs.now && '--now' || '' }}
