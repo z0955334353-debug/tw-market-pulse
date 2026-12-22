@@ -22,10 +22,15 @@ on:
         description: "檢查櫃買轉強／轉弱（只印指數）"
         type: boolean
         default: false
+      force:
+        description: "今天已經盯完一輪也要再跑"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   id-token: write
+  actions: read   # 看今天是不是已經盯完一輪，避免重複推播
 
 concurrency:
   group: ${{ (inputs.now || inputs.otc) && 'now' || 'watch' }}
@@ -45,6 +50,7 @@ jobs:
         env:
           SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
           SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ inputs.otc }}" = "true" ]; then python orb_check.py; exit 0; fi
-          python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }} ${{ inputs.now && '--now' || '' }}
+          python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }} ${{ inputs.now && '--now' || '' }} ${{ inputs.force && '--force' || '' }}
