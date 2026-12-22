@@ -236,7 +236,7 @@ def main():
                 M = [f'⚪ {t:%H:%M} 今天先不放空', hd, why + '。', '等大盤跌破 −1% 會再通知你；沒有就不做。']
                 if pk: M.append('先看著：' + '、'.join(f"{x['n']} {x['c']}" for x in pk[:3]))
             else:
-                M = [f'🟢 {t:%H:%M} 開盤名單｜可以做空的 {len(pk)} 檔', hd, '（越前面越優先，做 1～3 檔就好）']
+                M = [f'🟢 {t:%H:%M} 開盤名單｜可以做空的 {len(pk)} 檔', hd, '（越前面越優先，做前 3 檔就好）']
                 M += [line(i, x, S) for i, x in enumerate(pk, 1)]
                 light = True
                 if gap is None: M.append('⚠️ 台指開盤價沒抓到：如果台指開低 1% 以上，這份不要做')
@@ -262,14 +262,14 @@ def main():
             M = [f'🟢 {t:%H:%M} 確認：大盤轉弱（前 38 大平均 {br*100:+.2f}%）→ 主攻做空']
             if h >= 1100: M.append('⚠️ 11 點後才轉弱：這種日子很少（6 年 15 次），部位減半')
             if hot:
-                M.append('過熱、又在均價下的（越前面越優先，做 1～3 檔）：'); M += [line(i, x, S) for i, x in enumerate(hot, 1)]
+                M.append('過熱、又在均價下的（越前面越優先，做前 3 檔就好）：'); M += [line(i, x, S) for i, x in enumerate(hot, 1)]
             elif ready:
                 M.append(f'熱門股符合 {len(ready)} 檔（⭐昨晚名單優先）：')
                 M += [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}，停損 {x['c']*1.03:.2f}）" for x in ready[:8]]
             else:
                 M.append('目前沒有符合的股票，盯 TradingView')
-            n_pick = max(1, min(len(hot) or len(ready), 5 if hot else 8))
-            M.append(f'部位上限：總共 {CAP//10000} 萬（{n_pick} 檔 → 每檔約 {CAP//n_pick//10000} 萬）' + ('，含 9:15 已經空的' if light else ''))
+            n_pick = max(1, min(len(hot), 3) if hot else min(len(ready), 8))   # 過熱名單只建議做前 3 檔（回測比前 5 檔好）
+            M.append(f'部位上限：總共 {CAP//10000} 萬（做 {n_pick} 檔 → 每檔約 {CAP//n_pick//10000} 萬）' + ('，含 9:15 已經空的' if light else ''))
             M.append('停損上方 3%、13:24 前回補。晚幾分鐘進沒關係，不用追價。（回測規則，非投資建議）')
             push('\n'.join(M))
         if not radar and not sent_state and not trig and h >= 915:   # 沒有新名單時的舊版狀態通知
