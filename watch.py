@@ -111,7 +111,7 @@ def main():
     if radar and radar.get('date') != today: radar = None   # 不是今天的名單就不用
     log('開盤名單 %s' % ('過熱 %d、振幅 %d' % (len(radar['hot']), len(radar['vol'])) if radar else '沒有，用舊規則'))
 
-    if '--now' not in sys.argv and (hm() >= END_HM or hm() < 800):   # 12/8：GitHub 自己的排程常晚好幾小時才跑（例如 16:50），盤後啟動就安靜結束
+    if '--now' not in sys.argv and '--check' not in sys.argv and (hm() >= END_HM or hm() < 800):   # 12/8：GitHub 自己的排程常晚好幾小時才跑（例如 16:50），盤後啟動就安靜結束
         log('不在盯盤時段，結束'); return 0
     import shioaji as sj
     api = sj.Shioaji(simulation=False)
