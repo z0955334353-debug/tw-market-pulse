@@ -1,15 +1,13 @@
-# 盤中大盤轉弱提醒（雲端版，12/4）：永豐即時快照每 5 秒算一次，大盤轉弱馬上推到綁定的手機
-# 規則（回測見 research/mkt/README.md、research/speed）：
-#   前 38 大平均（從開盤算）09:05 後到 −0.7% → 🟡 預警＋候選股（先準備、不要送）
-#   到 −1% → 🟢 確認：熱門股前 150 大裡，今天跌 2～4%、在均價（當沖生命線）下、沒接近跌停，排除跌最兇前 5 名；⭐ 昨晚名單優先
-#   09:15 還沒轉弱 → 傳一次今天狀態。11:20 後不再檢查。
-# 由 GitHub Actions 每個平日 08:31 啟動（08:43 備用）。公開紀錄只印數字，不印名單。
-import json, os, sys, time, datetime as dt, urllib.request
+# 盤中提醒（雲端版）：永豐即時快照每 5 秒算一次，推到綁定的手機
+#   08:57 台指大跳空開低 → 開盤前名單｜09:00 台指條件｜09:10 開盤名單｜−0.7% 預警｜−1% 確認
+#   名單每晚由私人專案算好放後台；拿不到新名單時退回舊的 09:15 狀態＋跌幅篩選。11:20 後不再檢查。
+# 由 GitHub Actions 每個平日早上啟動。公開紀錄只印數字，不印名單。
+import json, math, os, sys, time, datetime as dt, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 TZ = dt.timezone(dt.timedelta(hours=8))
 SITE = 'https://easoncurrents.com'
 END_HM = 1120
-CAP = 1_700_000   # 12/6 老闆：單日最多虧 5 萬 → 總部位上限 ≈ 5 萬 ÷ 3% ≈ 170 萬
+CAP = 1_450_000   # 12/6 老闆：單日最多虧 5 萬。停損 3% 加手續費、稅、滑價約 3.4% → 5 萬 ÷ 3.4% ≈ 145 萬（12/23 由 170 萬改）
 TEST = '--test' in sys.argv
 def log(m): print(m, flush=True)
 _tok = {'v': None, 't': 0}
@@ -49,6 +47,49 @@ def scan(S, codes, star, names, lo, hi):
     out.sort(key=lambda x: (0 if x['code'] in star else 1, x['r']))
     return out
 
+def tick_up(p):
+    t = 0.01 if p < 10 else 0.05 if p < 50 else 0.1 if p < 100 else 0.5 if p < 500 else 1 if p < 1000 else 5
+    return round(math.ceil(round(p / t, 6)) * t, 2)
+
+def line(i, x, S, stop=True):
+    q = S[x['c']]; chg = (q['c'] / q['ref'] - 1) * 100 if q['ref'] else 0
+    return f"{i}. {x['n']} {x['c']}｜{x['s']} 分｜{q['c']:g}（{chg:+.1f}%）" + (f"｜停損 {tick_up(q['c']*1.03):g}" if stop else '')
+
+def can_short(x, q, C):
+    """能不能先賣：可當沖（買賣皆可）、沒貼近漲跌停、昨天跌停的股票今天平盤下不能先賣"""
+    c = C.get(x['c'])
+    if c is None or str(getattr(getattr(c, 'day_trade', ''), 'value', getattr(c, 'day_trade', ''))) != 'Yes': return False
+    if not q or not q['ref'] or not 10 <= q['c'] < 500: return False
+    if q['c'] >= q['ref'] * 1.09 or q['c'] <= q['ref'] * 0.91: return False
+    return not (x.get('r1', 0) <= -9.4 and q['c'] < q['ref'])
+
+def pick_open(radar, S, C, n=5):
+    return [x for x in radar['hot'] if x['c'] in S and S[x['c']]['o'] >= S[x['c']]['ref'] and can_short(x, S[x['c']], C)][:n]
+
+def pick_weak(radar, S, C, n=5):
+    return [x for x in radar['hot'] if x['c'] in S and S[x['c']]['vwap'] and S[x['c']]['c'] < S[x['c']]['vwap'] and can_short(x, S[x['c']], C)][:n]
+
+def txf_con(api): return api.Contracts.Futures.TXF.TXFR1
+
+def txf_bars(api, start, end):
+    """台指日盤 1 分K：{日期: [(分鐘, 開, 高, 低, 收), …]}（分鐘＝收的那一分，08:46＝526）"""
+    k = api.kbars(txf_con(api), start=start, end=end); D = {}
+    for t, o, h, l, c in zip(k.ts, k.Open, k.High, k.Low, k.Close):
+        x = dt.datetime.utcfromtimestamp(t / 1e9); m = x.hour * 60 + x.minute
+        if 525 < m <= 825: D.setdefault(x.date().isoformat(), []).append((m, float(o), float(h), float(l), float(c)))
+    return D
+
+def txf_hist(api, today):
+    """昨收、20 日均、10 日平均波動（只用今天以前的日盤）"""
+    D = txf_bars(api, (dt.date.fromisoformat(today) - dt.timedelta(days=50)).isoformat(), (dt.date.fromisoformat(today) - dt.timedelta(days=1)).isoformat())
+    P = [sorted(D[d]) for d in sorted(D) if d < today]; P = [x for x in P if x[-1][0] >= 780]   # 只留完整日盤
+    if len(P) < 21: raise RuntimeError('台指日線不足 %d' % len(P))
+    cl = [x[-1][4] for x in P]; pc = cl[-1]
+    tr = [max(max(b[2] for b in P[i]), cl[i - 1]) - min(min(b[3] for b in P[i]), cl[i - 1]) for i in range(len(P) - 10, len(P))]
+    return dict(pc=pc, ma20=sum(cl[-20:]) / 20, ap=sum(tr) / 10 / pc)
+
+def txf_now(api): return float(api.snapshots([txf_con(api)])[0].close)
+
 def main():
     t0 = now(); today = t0.date().isoformat()
     L = None
@@ -66,6 +107,9 @@ def main():
         log('今天休市'); return 0
     note = '' if L['date'] == today else f'（名單是 {L["date"]} 的，昨晚沒更新）'
     top38, top150, names, star = L['top38'], L['top150'], L['names'], set(L.get('star', []))
+    radar = L.get('radar') or None
+    if radar and radar.get('date') != today: radar = None   # 不是今天的名單就不用
+    log('開盤名單 %s' % ('過熱 %d、振幅 %d' % (len(radar['hot']), len(radar['vol'])) if radar else '沒有，用舊規則'))
 
     if '--now' not in sys.argv and (hm() >= END_HM or hm() < 800):   # 12/8：GitHub 自己的排程常晚好幾小時才跑（例如 16:50），盤後啟動就安靜結束
         log('不在盯盤時段，結束'); return 0
@@ -73,15 +117,26 @@ def main():
     api = sj.Shioaji(simulation=False)
     api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
     cons = []
-    for c in dict.fromkeys(top38 + top150):
+    C = {}
+    extra = [x['c'] for x in (radar['hot'] + radar['vol'])] if radar else []
+    for c in dict.fromkeys(top38 + top150 + extra):
         try:
             x = api.Contracts.Stocks[c]
-            if x is not None: cons.append(x)
+            if x is not None: cons.append(x); C[c] = x
         except Exception:  # noqa: BLE001
             pass
     log('合約 %d 檔' % len(cons))
     if '--check' in sys.argv:
-        sn = api.snapshots(cons[:3]); log('永豐登入成功，快照 %d 筆' % len(sn)); api.logout(); return 0
+        sn = api.snapshots(cons[:3]); log('永豐登入成功，快照 %d 筆' % len(sn))
+        if radar:
+            dtv = [str(getattr(getattr(C.get(x['c']), 'day_trade', ''), 'value', getattr(C.get(x['c']), 'day_trade', '無'))) for x in radar['hot']]
+            log('過熱名單可當沖：' + '、'.join('%s %d' % (k, dtv.count(k)) for k in sorted(set(dtv))))
+        try:
+            H = txf_hist(api, today); p = txf_now(api); th = ((radar or {}).get('txf') or {}).get('ap40')
+            log('台指 現價 %.0f｜昨收 %.0f（%+.2f%%）｜20日均 %.0f｜波動 %.2f%%（門檻 %s）' % (p, H['pc'], (p / H['pc'] - 1) * 100, H['ma20'], H['ap'] * 100, '%.2f%%' % (th * 100) if th else '無'))
+        except Exception as e:  # noqa: BLE001
+            log('台指檢查失敗 %r' % e)
+        api.logout(); return 0
     if '--now' in sys.argv:   # 12/8：老闆隨時問「現在有沒有可以空的」→ 算一次、推到手機
         t = now(); S = {}
         for s in api.snapshots(cons):
@@ -89,11 +144,14 @@ def main():
                 S[s.code] = dict(o=s.open, c=s.close, vwap=s.average_price or None, ref=s.close - (s.change_price or 0))
         r38 = [S[c]['c'] / S[c]['o'] - 1 for c in top38 if c in S]
         br = sum(r38) / len(r38) if r38 else 0
+        hot = pick_weak(radar, S, C) if radar else []
         ready = scan(S, top150, star, names, -0.04, -0.02)
         log('即時：前38大平均 %+.2f%%，符合 %d 檔' % (br * 100, len(ready)))
         st = '✅ 已到 −1%（大盤轉弱成立）' if br <= -0.01 else ('🟡 在 −0.7%～−1% 之間（預警，還沒確認）' if br <= -0.007 else '⚪ 還沒到 −1%，照規則今天先不做')
         M = [f'📋 {t:%H:%M} 即時查詢：前 38 大平均 {br*100:+.2f}%', st]
-        if ready:
+        if hot:
+            M.append('過熱、又在均價下的（越前面越優先）：'); M += [line(i, x, S) for i, x in enumerate(hot, 1)]
+        elif ready:
             M.append(f'熱門股跌 2～4%、在生命線下 {len(ready)} 檔（⭐昨晚名單優先）：')
             M += [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}）" for x in ready[:8]]
         else:
@@ -101,12 +159,53 @@ def main():
         if t.hour * 100 + t.minute >= 1100: M.append('⚠️ 11 點後才轉弱的回測幾乎打平')
         M.append('（回測規則，非投資建議）'); push('\n'.join(M))
         api.logout(); return 0
-    push(f'✅ {now():%H:%M} 雲端開始盯盤{note}\n跌到 −0.7% 先預警、−1% 確認，會馬上通知你。')
+    H = None
+    if radar:
+        try: H = txf_hist(api, today); log('台指日線 昨收 %.0f 20日均 %.0f 波動 %.2f%%' % (H['pc'], H['ma20'], H['ap'] * 100))
+        except Exception as e: log('台指日線失敗 %r' % e)   # noqa: BLE001
+    M = [f'✅ {now():%H:%M} 雲端開始盯盤{note}', '08:57 看台指有沒有大開低、09:10 給開盤名單、大盤跌破 −1% 再確認。' if radar else '跌到 −0.7% 先預警、−1% 確認，會馬上通知你。']
+    sw = (radar or {}).get('swing') or {}
+    if sw.get('mom'):
+        M += ['', '📈 波段做多（昨收創一年新高＋爆量，今天開盤買）：'] + [f"・{x['n']} {x['c']}（昨收 {x['p']:g}，跌破 20 日線 {x['ma20']:g} 就賣）" for x in sw['mom'][:5]] + ['每檔最多一成資金。（回測規則，非投資建議）']
+    if sw.get('panic'):
+        M += ['', '📉 波段恐慌買（大盤和個股都跌深，今天開盤買、抱 20 天）：'] + [f"・{x['n']} {x['c']}（離 25 日線 {x['d25']:.0f}%）" for x in sw['panic'][:5]] + ['每檔最多一成資金，買完可能還會再跌。（回測規則，非投資建議）']
+    push('\n'.join(M))
 
     warned = trig = sent_state = checked_day = False
+    gap = None; did_pre = did_txf = light = False   # gap：台指開盤跳空 %；light：今天有沒有給過 9:15 輕倉名單
     while True:
         t = now(); h = hm(t)
         if h >= END_HM: break
+        # --- 08:57 台指開盤跳空（開盤集合競價前） ---
+        if radar and not did_pre and 857 <= h < 900:
+            did_pre = True
+            try:
+                p = txf_now(api); r = H['pc'] if H else float(txf_con(api).reference); gap = (p / r - 1) * 100; log('台指 08:57 跳空 %+.2f%%' % gap)
+                if gap <= -1.0:
+                    dtv = lambda c: str(getattr(getattr(C.get(c), 'day_trade', ''), 'value', getattr(C.get(c), 'day_trade', '')))
+                    pk = [x for x in radar['vol'] if dtv(x['c']) in ('Yes', 'OnlyBuy')][:5]
+                    M = [f'🔴 {t:%H:%M} 台指開低 {gap:+.2f}% → 開低反彈日', '開盤集合競價做多的名單（9 點前掛單才有用，9 點後不追）：']
+                    M += [f"{i}. {x['n']} {x['c']}（昨收 {x['p']:g}、平常一天振幅 {x['atr']:.1f}%）" for i, x in enumerate(pk, 1)]
+                    M += ['試撮跌停的跳過。9:30 前全部賣掉、停損 3%；大盤如果又跌破 −1% 會通知你先賣。', f'小部位就好，總共 {CAP//30000} 萬內。（回測規則，非投資建議）']
+                    push('\n'.join(M))
+            except Exception as e:  # noqa: BLE001
+                log('台指跳空失敗 %r' % e)
+        # --- 09:00 台指條件：昨收在 20 日均下、波動夠、08:45～09:00 收黑 ---
+        if radar and not did_txf and h >= 900:
+            did_txf = True
+            try:
+                c9 = txf_now(api); th = (radar.get('txf') or {}).get('ap40')
+                B = sorted(txf_bars(api, today, today).get(today, []))
+                if h > 905: B9 = [b for b in B if b[0] <= 540]; c9 = B9[-1][4] if B9 else c9   # 晚啟動：用 09:00 那根
+                if gap is None and H and B: gap = ([b for b in B if b[0] <= 539] or B[:1])[-1][4] / H['pc'] * 100 - 100
+                ok = bool(H and th and B and B[0][0] <= 530 and H['pc'] < H['ma20'] and H['ap'] > th and c9 < B[0][1])
+                log('台指 09:00 條件 %s（今開 %s、09:00 %.0f）' % (ok, B[0][1] if B else '無', c9))
+                if ok and h <= 905:
+                    M = [f"🟢 {t:%H:%M} 台指「開盤空」條件成立", f"昨收 {H['pc']:.0f} 在 20 日線 {H['ma20']:.0f} 下、波動夠、8:45～9:00 收黑", f"參考價 {c9:.0f}｜停損 {c9*1.01:.0f}（只看 15 分K 收盤）｜13:40 前回補", '先用微台。']
+                    if gap is not None and gap <= -1: M.append('跟早上個股做多不衝突：個股 9:30 前賣掉，台指抱到 13:40。')
+                    M.append('（回測規則，非投資建議）'); push('\n'.join(M))
+            except Exception as e:  # noqa: BLE001
+                log('台指條件失敗 %r' % e)
         if h < 900: time.sleep(5); continue
         try:
             snaps = api.snapshots(cons)
@@ -126,29 +225,54 @@ def main():
             time.sleep(5); continue
         br = sum(r38) / len(r38)
         if t.second % 30 < 5: log('前38大平均 %+.2f%%' % (br * 100))
-        if not warned and not trig and h >= 905 and -0.01 < br <= -0.007:
+        # --- 09:10 開盤名單 ---
+        if radar and not sent_state and not trig and h >= 910 and br > -0.01:
+            sent_state = True
+            pk = pick_open(radar, S, C); up = br > 0.005; low = gap is not None and gap <= -1
+            log('09:10 名單 %d 檔，大盤 %+.2f%%' % (len(pk), br * 100))
+            hd = f'大盤前 10 分鐘 {br*100:+.2f}%' + (f'、台指開 {gap:+.2f}%' if gap is not None else '')
+            if up or low or not pk:
+                why = '大盤開盤偏強，這種日子直接放空沒有賺' if up else '台指大開低的日子，不做「9:15 直接空」' if low else '過熱股都開低了，不追空'
+                M = [f'⚪ {t:%H:%M} 今天先不放空', hd, why + '。', '等大盤跌破 −1% 會再通知你；沒有就不做。']
+                if pk: M.append('先看著：' + '、'.join(f"{x['n']} {x['c']}" for x in pk[:3]))
+            else:
+                M = [f'🟢 {t:%H:%M} 開盤名單｜可以做空的 {len(pk)} 檔', hd, '（越前面越優先，做 1～3 檔就好）']
+                M += [line(i, x, S) for i, x in enumerate(pk, 1)]
+                light = True
+                if gap is None: M.append('⚠️ 台指開盤價沒抓到：如果台指開低 1% 以上，這份不要做')
+                M += [f'【輕倉】9:15 後可以先空，總共最多 {CAP//30000} 萬（三分之一部位）。', '【主攻】大盤跌破 −1% 再補滿，到時會再通知。', '停損 3%、13:24 前全部回補。盤中不追多。']
+            M.append('（回測規則，非投資建議）'); push('\n'.join(M))
+        if not warned and not trig and h >= (930 if radar and gap is not None and gap <= -1.0 else 905) and -0.01 < br <= -0.007:
             warned = True
-            cand = scan(S, top150, star, names, -0.04, -0.012)
+            cand = pick_weak(radar, S, C) if radar else scan(S, top150, star, names, -0.04, -0.012)
             M = [f'🟡 {t:%H:%M} 預警：前 38 大平均 {br*100:+.2f}%，快到 −1% 了', '先把單準備好、先不要送；收到 🟢 確認再送出（沒到 −1% 就不做）']
             if cand:
-                M.append('候選（⭐昨晚名單優先）：')
-                M += [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}）" for x in cand[:8]]
+                M.append('候選（越前面越優先）：' if radar else '候選（⭐昨晚名單優先）：')
+                M += [line(i, x, S, False) for i, x in enumerate(cand, 1)] if radar else [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}）" for x in cand[:8]]
             M.append('（回測規則，非投資建議）'); push('\n'.join(M))
+        if radar and not trig and gap is not None and gap <= -1.0 and 905 <= h < 930 and br <= -0.01:
+            log('開低日反彈失敗')
+            push(f'⛔ {t:%H:%M} 反彈失敗：大盤又跌破 −1%（{br*100:+.2f}%）\n早上開盤買的，現在先賣掉，不要等 9:30。\n也不要反手放空個股（這種日子回測沒有賺），個股當沖今天收工。\n（回測規則，非投資建議）')
+            break
         if not trig and h >= 905 and br <= -0.01:
             trig = True
+            hot = pick_weak(radar, S, C) if radar else []
             ready = scan(S, top150, star, names, -0.04, -0.02)
-            M = [f'🟢 {t:%H:%M} 確認：大盤轉弱（前 38 大平均 {br*100:+.2f}%）']
-            if h >= 1100: M.append('⚠️ 11 點後才轉弱，回測幾乎打平：部位縮小或不做')
-            if ready:
+            log('確認 過熱 %d 檔、舊規則 %d 檔' % (len(hot), len(ready)))
+            M = [f'🟢 {t:%H:%M} 確認：大盤轉弱（前 38 大平均 {br*100:+.2f}%）→ 主攻做空']
+            if h >= 1100: M.append('⚠️ 11 點後才轉弱：這種日子很少（6 年 15 次），部位減半')
+            if hot:
+                M.append('過熱、又在均價下的（越前面越優先，做 1～3 檔）：'); M += [line(i, x, S) for i, x in enumerate(hot, 1)]
+            elif ready:
                 M.append(f'熱門股符合 {len(ready)} 檔（⭐昨晚名單優先）：')
                 M += [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}，停損 {x['c']*1.03:.2f}）" for x in ready[:8]]
             else:
-                M.append('熱門股目前沒有剛好跌 2～4%、在生命線下的，盯 TradingView「轉弱共振」標籤')
-            n_pick = max(1, min(len(ready), 8))
-            M.append(f'部位上限：總共 {CAP//10000} 萬（{n_pick} 檔 → 每檔約 {CAP//n_pick//10000} 萬），全部停損約虧 {CAP*3//100//10000} 萬')
-            M.append('停損上方 3%、13:25 回補；跌超過 4% 的不追。（回測規則，非投資建議）')
+                M.append('目前沒有符合的股票，盯 TradingView')
+            n_pick = max(1, min(len(hot) or len(ready), 5 if hot else 8))
+            M.append(f'部位上限：總共 {CAP//10000} 萬（{n_pick} 檔 → 每檔約 {CAP//n_pick//10000} 萬）' + ('，含 9:15 已經空的' if light else ''))
+            M.append('停損上方 3%、13:24 前回補。晚幾分鐘進沒關係，不用追價。（回測規則，非投資建議）')
             push('\n'.join(M))
-        if not sent_state and not trig and h >= 915:
+        if not radar and not sent_state and not trig and h >= 915:   # 沒有新名單時的舊版狀態通知
             sent_state = True
             if br >= 0.01:
                 push(f'🔴 {t:%H:%M} 今天偏多：前 38 大平均 {br*100:+.2f}%\n不放空，當沖也不追多；轉弱會再即時通知你。（回測規則，非投資建議）')
