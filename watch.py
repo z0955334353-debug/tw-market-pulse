@@ -156,7 +156,7 @@ def main():
             M += [f"・{'⭐' if x['code'] in star else ''}{names.get(x['code'],'')} {x['code']}（{x['r']*100:+.1f}%，現價 {x['c']:g}）" for x in ready[:8]]
         else:
             M.append('熱門股目前沒有跌 2～4%、在生命線下的')
-        if t.hour * 100 + t.minute >= 1100: M.append('⚠️ 11 點後才轉弱的回測幾乎打平')
+        if t.hour * 100 + t.minute >= 1100: M.append('⚠️ 11 點後才轉弱：這種日子很少，部位減半')
         M.append('（回測規則，非投資建議）'); push('\n'.join(M))
         api.logout(); return 0
     H = None
@@ -172,7 +172,7 @@ def main():
     push('\n'.join(M))
 
     warned = trig = sent_state = checked_day = False
-    gap = None; did_pre = did_txf = light = False   # gap：台指開盤跳空 %；light：今天有沒有給過 9:15 輕倉名單
+    gap = None; did_pre = did_txf = light = False; hold = None   # gap：台指開盤跳空 %；light：今天有沒有給過 9:15 輕倉名單；hold：9:15 前就轉弱，等 9:15 再推一次價格
     while True:
         t = now(); h = hm(t)
         if h >= END_HM: break
@@ -186,7 +186,7 @@ def main():
                     pk = [x for x in radar['vol'] if dtv(x['c']) in ('Yes', 'OnlyBuy')][:5]
                     M = [f'🔴 {t:%H:%M} 台指開低 {gap:+.2f}% → 開低反彈日', '開盤集合競價做多的名單（9 點前掛單才有用，9 點後不追）：']
                     M += [f"{i}. {x['n']} {x['c']}（昨收 {x['p']:g}、平常一天振幅 {x['atr']:.1f}%）" for i, x in enumerate(pk, 1)]
-                    M += ['試撮跌停的跳過。9:30 前全部賣掉、停損 3%；大盤如果又跌破 −1% 會通知你先賣。', f'小部位就好，總共 {CAP//30000} 萬內。（回測規則，非投資建議）']
+                    M += ['試撮跌停的跳過。9:30 前全部賣掉、停損 3%；大盤如果又跌破 −1% 會通知你先賣。', f'建議先觀察；要做就前 3 檔、總共 {CAP//30000} 萬內。（回測規則，非投資建議）']
                     push('\n'.join(M))
             except Exception as e:  # noqa: BLE001
                 log('台指跳空失敗 %r' % e)
@@ -259,7 +259,8 @@ def main():
             hot = pick_weak(radar, S, C) if radar else []
             ready = scan(S, top150, star, names, -0.04, -0.02)
             log('確認 過熱 %d 檔、舊規則 %d 檔' % (len(hot), len(ready)))
-            M = [f'🟢 {t:%H:%M} 確認：大盤轉弱（前 38 大平均 {br*100:+.2f}%）→ 主攻做空']
+            early = bool(hot) and h < 914
+            M = [f'🟢 {t:%H:%M} 確認：大盤轉弱（前 38 大平均 {br*100:+.2f}%）→ ' + ('主攻成立，先準備，9:15 再下單' if early else '主攻做空')]
             if h >= 1100: M.append('⚠️ 11 點後才轉弱：這種日子很少（6 年 15 次），部位減半')
             if hot:
                 M.append('過熱、又在均價下的（越前面越優先，做前 3 檔就好）：'); M += [line(i, x, S) for i, x in enumerate(hot, 1)]
@@ -270,15 +271,23 @@ def main():
                 M.append('目前沒有符合的股票，盯 TradingView')
             n_pick = max(1, min(len(hot), 3) if hot else min(len(ready), 8))   # 過熱名單只建議做前 3 檔（回測比前 5 檔好）
             M.append(f'部位上限：總共 {CAP//10000} 萬（做 {n_pick} 檔 → 每檔約 {CAP//n_pick//10000} 萬）' + ('，含 9:15 已經空的' if light else ''))
-            M.append('停損上方 3%、13:24 前回補。晚幾分鐘進沒關係，不用追價。（回測規則，非投資建議）')
+            M.append('停損上方 3%、13:24 前回補。' + ('9:15 會再推一次最新價格；等到 9:15 進場，回測沒有比較差。' if early else '晚幾分鐘進沒關係，不用追價。') + '（回測規則，非投資建議）')
             push('\n'.join(M))
+            if early: hold = hot
+        if hold and h >= 915:
+            pk = [x for x in hold if x['c'] in S and can_short(x, S[x['c']], C)][:3]
+            log('9:15 補推 %d 檔' % len(pk))
+            if pk:
+                M = [f'🟢 {t:%H:%M} 主攻可以下單了（同一份名單、最新價格）', f'大盤現在 {br*100:+.2f}%'] + [line(i, x, S) for i, x in enumerate(pk, 1)]
+                M += [f'總共 {CAP//10000} 萬內（{len(pk)} 檔 → 每檔約 {CAP//len(pk)//10000} 萬）。進場後馬上掛停損，13:24 前回補。', '（回測規則，非投資建議）']; push('\n'.join(M))
+            break
         if not radar and not sent_state and not trig and h >= 915:   # 沒有新名單時的舊版狀態通知
             sent_state = True
             if br >= 0.01:
                 push(f'🔴 {t:%H:%M} 今天偏多：前 38 大平均 {br*100:+.2f}%\n不放空，當沖也不追多；轉弱會再即時通知你。（回測規則，非投資建議）')
             else:
                 push(f'⚪ {t:%H:%M} 今天還沒轉弱：前 38 大平均 {br*100:+.2f}%\n跌到 −0.7% 會先預警、−1% 確認（11:20 前）。（回測規則，非投資建議）')
-        if trig: break
+        if trig and not hold: break
         time.sleep(5)
     try: api.logout()
     except Exception: pass  # noqa: E722
