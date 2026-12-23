@@ -2,7 +2,8 @@
 import os, sys, math, datetime as dt
 import shioaji as sj
 TF = int(sys.argv[1]) if len(sys.argv) > 1 else 3
-api = sj.Shioaji(simulation=False)
+from quiet import hush
+api = hush(sj.Shioaji(simulation=False))
 api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
 today = dt.date.today()
 c = None

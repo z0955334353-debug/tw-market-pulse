@@ -146,7 +146,8 @@ def main():
     if '--now' not in sys.argv and '--check' not in sys.argv and '--force' not in sys.argv and ran_today(today):
         log('今天已經盯完一輪，不重複推'); return 0
     import shioaji as sj
-    api = sj.Shioaji(simulation=False)
+    from quiet import hush
+    api = hush(sj.Shioaji(simulation=False))   # 紀錄只留自己的輸出
     api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
     cons = []
     C = {}

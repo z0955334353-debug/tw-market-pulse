@@ -2,7 +2,8 @@
 import os, datetime as dt, statistics as st, time
 from collections import defaultdict
 import shioaji as sj
-api = sj.Shioaji(); api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
+from quiet import hush
+api = hush(sj.Shioaji()); api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
 today = dt.date.today()
 sc = api.scanners(scanner_type=sj.constant.ScannerType.AmountRank, count=150)
 codes = [s.code for s in sc]

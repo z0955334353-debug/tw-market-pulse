@@ -1,7 +1,8 @@
 # 12/10 檢查：台指期 15 分K「平均K收盤」和「真實收盤」差多少點（學員快訊價差問題）
 import os, datetime as dt, statistics as st
 import shioaji as sj
-api = sj.Shioaji(); api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
+from quiet import hush
+api = hush(sj.Shioaji()); api.login(api_key=os.environ['SJ_API_KEY'], secret_key=os.environ['SJ_SECRET_KEY'], subscribe_trade=False)
 c = api.Contracts.Futures.TXF.TXFR1
 today = dt.date.today()
 kb = api.kbars(c, start=(today - dt.timedelta(days=30)).isoformat(), end=today.isoformat())

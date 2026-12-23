@@ -51,6 +51,10 @@ jobs:
           SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
           SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
+        shell: bash
+        # 只留自己的輸出：套件的連線訊息丟掉、長數字遮住
         run: |
-          if [ "${{ inputs.otc }}" = "true" ]; then python orb_check.py; exit 0; fi
-          python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }} ${{ inputs.now && '--now' || '' }} ${{ inputs.force && '--force' || '' }}
+          clean() { sed -u -E '/Response Code|#P2P|PYAPI/d; s/[0-9]{8,}/***/g'; }
+          export PYTHONUNBUFFERED=1
+          if [ "${{ inputs.otc }}" = "true" ]; then python orb_check.py 2>&1 | clean; exit 0; fi
+          python watch.py ${{ inputs.test && '--test' || '' }} ${{ inputs.check && '--check' || '' }} ${{ inputs.now && '--now' || '' }} ${{ inputs.force && '--force' || '' }} 2>&1 | clean
